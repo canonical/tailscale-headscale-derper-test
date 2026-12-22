@@ -1,0 +1,223 @@
+name: End-to-end tests
+
+# Called by the pull request workflows of tailscale-snap, headscale-snap and
+# derper-snap: it builds the calling repository's snap and installs the other two
+# from latest/edge. Run from this repository, it builds nothing by default.
+#
+# There is no concurrency group here on purpose. In a called workflow
+# github.workflow is the caller's name, so a group could cancel the caller's own
+# run. Callers define the group instead.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      tailscale-channel:
+        description: "Install tailscale from this snap channel. Empty = latest/edge."
+        type: string
+        default: ""
+      tailscale-branch:
+        description: "Branch of canonical/tailscale-snap to build (a tag or commit SHA also works). Empty = do not build."
+        type: string
+        default: ""
+      headscale-channel:
+        description: "Install headscale from this snap channel. Empty = latest/edge."
+        type: string
+        default: ""
+      headscale-branch:
+        description: "Branch of canonical/headscale-snap to build (a tag or commit SHA also works). Empty = do not build."
+        type: string
+        default: ""
+      derper-channel:
+        description: "Install derper from this snap channel. Empty = latest/edge."
+        type: string
+        default: ""
+      derper-branch:
+        description: "Branch of canonical/derper-snap to build (a tag or commit SHA also works). Empty = do not build."
+        type: string
+        default: ""
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runs-on: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      # A plain checkout in a called workflow fetches the caller's repository, so
+      # name this repository, at the commit the caller pinned.
+      - name: Check out the test suite
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+
+      # Fails the run before any snap is built, so a bad dispatch costs seconds.
+      - name: Validate snap source inputs
+        env:
+          TAILSCALE_CHANNEL: ${{ inputs.tailscale-channel }}
+          TAILSCALE_BRANCH: ${{ inputs.tailscale-branch }}
+          HEADSCALE_CHANNEL: ${{ inputs.headscale-channel }}
+          HEADSCALE_BRANCH: ${{ inputs.headscale-branch }}
+          DERPER_CHANNEL: ${{ inputs.derper-channel }}
+          DERPER_BRANCH: ${{ inputs.derper-branch }}
+        run: |
+          set -eu
+          status=0
+          for snap in TAILSCALE HEADSCALE DERPER; do
+            channel_var="${snap}_CHANNEL"
+            branch_var="${snap}_BRANCH"
+            channel="${!channel_var:-}"
+            branch="${!branch_var:-}"
+            if [ -n "$channel" ] && [ -n "$branch" ]; then
+              echo "::error::${snap}: set a channel or a branch, not both"
+              status=1
+            fi
+            # A channel reaches $GITHUB_ENV verbatim, so reject anything that
+            # could smuggle in a second KEY=VALUE line.
+            case "$channel" in
+              *[!a-zA-Z0-9/._-]*)
+                echo "::error::${snap}: channel may only contain letters, digits and / . _ -"
+                status=1
+                ;;
+            esac
+          done
+          exit "$status"
+
+      - name: Check out the calling snap repository
+        if: github.repository != job.workflow_repository
+        uses: actions/checkout@v6
+        with:
+          path: .e2e-build/caller
+          fetch-depth: 0
+
+      - name: Read the calling repository's snap name
+        id: caller
+        if: github.repository != job.workflow_repository
+        run: |
+          set -eu
+          name="$(awk '/^name:/ {print $2; exit}' .e2e-build/caller/snap/snapcraft.yaml)"
+          case "$name" in
+            tailscale | headscale | derper) echo "name=${name}" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::expected a tailscale, headscale or derper snap repository, found '${name}'"
+              exit 1
+              ;;
+          esac
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+
+      - name: Install uv
+        run: python -m pip install uv
+
+      - name: Set up Terraform
+        run: sudo snap install terraform --classic
+
+      - name: Set up LXD
+        run: |
+          sudo snap install lxd --channel=5.21/stable
+          sudo lxd init --minimal
+          sudo chmod 666 /var/snap/lxd/common/lxd/unix.socket
+          lxc list
+
+      - name: Build the calling repository's snap
+        id: build-caller
+        if: github.repository != job.workflow_repository
+        uses: canonical/action-build@v1
+        with:
+          path: .e2e-build/caller
+
+      - name: Check out tailscale-snap branch
+        if: inputs.tailscale-branch != ''
+        uses: actions/checkout@v6
+        with:
+          repository: canonical/tailscale-snap
+          ref: ${{ inputs.tailscale-branch }}
+          path: .e2e-build/tailscale
+
+      - name: Build tailscale snap from branch
+        id: build-tailscale
+        if: inputs.tailscale-branch != ''
+        uses: canonical/action-build@v1
+        with:
+          path: .e2e-build/tailscale
+
+      - name: Check out headscale-snap branch
+        if: inputs.headscale-branch != ''
+        uses: actions/checkout@v6
+        with:
+          repository: canonical/headscale-snap
+          ref: ${{ inputs.headscale-branch }}
+          path: .e2e-build/headscale
+
+      - name: Build headscale snap from branch
+        id: build-headscale
+        if: inputs.headscale-branch != ''
+        uses: canonical/action-build@v1
+        with:
+          path: .e2e-build/headscale
+
+      - name: Check out derper-snap branch
+        if: inputs.derper-branch != ''
+        uses: actions/checkout@v6
+        with:
+          repository: canonical/derper-snap
+          ref: ${{ inputs.derper-branch }}
+          path: .e2e-build/derper
+
+      - name: Build derper snap from branch
+        id: build-derper
+        if: inputs.derper-branch != ''
+        uses: canonical/action-build@v1
+        with:
+          path: .e2e-build/derper
+
+      - name: Resolve snap sources
+        env:
+          CALLER_NAME: ${{ steps.caller.outputs.name }}
+          CALLER_PATH: ${{ steps.build-caller.outputs.snap }}
+          TAILSCALE_PATH: ${{ steps.build-tailscale.outputs.snap }}
+          TAILSCALE_CHANNEL: ${{ inputs.tailscale-channel }}
+          HEADSCALE_PATH: ${{ steps.build-headscale.outputs.snap }}
+          HEADSCALE_CHANNEL: ${{ inputs.headscale-channel }}
+          DERPER_PATH: ${{ steps.build-derper.outputs.snap }}
+          DERPER_CHANNEL: ${{ inputs.derper-channel }}
+        run: |
+          set -eu
+          if [ -n "$CALLER_NAME" ]; then
+            declare "${CALLER_NAME^^}_PATH=${CALLER_PATH:?the calling repository produced no snap}"
+          fi
+          for snap in TAILSCALE HEADSCALE DERPER; do
+            path_var="${snap}_PATH"
+            channel_var="${snap}_CHANNEL"
+            path="${!path_var:-}"
+            channel="${!channel_var:-}"
+            if [ -n "$path" ]; then
+              # -e so a missing artifact fails here rather than reaching the
+              # suite. Assign separately too: a failing command substitution
+              # inside echo "$(...)" does not trip set -e, and an empty
+              # _TEST_SNAP silently falls back to the default snap source.
+              resolved="$(realpath -e "$path")"
+              echo "${snap}_TEST_SNAP=${resolved}" | tee -a "$GITHUB_ENV"
+            elif [ -n "$channel" ]; then
+              echo "${snap}_TEST_CHANNEL=${channel}" | tee -a "$GITHUB_ENV"
+            fi
+          done
+
+      - name: Run end-to-end tests
+        run: |
+          uv run --project tests/e2e pytest tests/e2e \
+            -v -x --tb=native --log-cli-level=INFO -s

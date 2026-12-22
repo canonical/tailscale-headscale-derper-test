@@ -1,0 +1,28 @@
+name: Weekly end-to-end tests
+
+# Runs the suite with all three snaps from latest/edge. A failure here means edge
+# is already broken, whatever a snap repository's pull request changes.
+
+on:
+  schedule:
+    - cron: "0 0 * * SAT"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    uses: ./.github/workflows/e2e.yaml
+
+  notify-on-failure:
+    runs-on: ubuntu-latest
+    needs: e2e
+    if: ${{ failure() && github.run_attempt == 1 }}
+    steps:
+      - name: Notify weekly test failure
+        uses: mattermost/action-mattermost-notify@master
+        with:
+          MATTERMOST_WEBHOOK_URL: ${{ secrets.MATTERMOST_WEBHOOK_URL }}
+          TEXT: |
+            :rotating_light: @soleng weekly end-to-end tests failed in project [${{ github.repository }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
