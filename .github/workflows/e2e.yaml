@@ -57,7 +57,7 @@ jobs:
       # A plain checkout in a called workflow fetches the caller's repository, so
       # name this repository, at the commit the caller pinned.
       - name: Check out the test suite
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
@@ -96,7 +96,7 @@ jobs:
 
       - name: Check out the calling snap repository
         if: github.repository != job.workflow_repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           path: .e2e-build/caller
           fetch-depth: 0
@@ -142,7 +142,7 @@ jobs:
 
       - name: Check out tailscale-snap branch
         if: inputs.tailscale-branch != ''
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: canonical/tailscale-snap
           ref: ${{ inputs.tailscale-branch }}
@@ -157,7 +157,7 @@ jobs:
 
       - name: Check out headscale-snap branch
         if: inputs.headscale-branch != ''
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: canonical/headscale-snap
           ref: ${{ inputs.headscale-branch }}
@@ -172,7 +172,7 @@ jobs:
 
       - name: Check out derper-snap branch
         if: inputs.derper-branch != ''
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: canonical/derper-snap
           ref: ${{ inputs.derper-branch }}
