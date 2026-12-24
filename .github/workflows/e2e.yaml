@@ -131,6 +131,11 @@ jobs:
           sudo snap install lxd --channel=5.21/stable
           sudo lxd init --minimal
           sudo chmod 666 /var/snap/lxd/common/lxd/unix.socket
+          # Preinstalled Docker on the runner drops forwarded traffic,
+          # which leaves the containers without internet access.
+          # Workaround by following the setup from:
+          # https://github.com/canonical/action-build/blob/3bdaa03e1ba6bf59a65f84a751d943d549a54e79/src/tools.ts#L48-L54
+          sudo iptables -P FORWARD ACCEPT
           lxc list
 
       - name: Build the calling repository's snap
