@@ -29,7 +29,7 @@ reads the snap's name from the calling repository's `snap/snapcraft.yaml`.
 ```yaml
 jobs:
   e2e:
-    uses: <owner>/<this repository>/.github/workflows/e2e.yaml@<commit sha> # v1.0.0
+    uses: canonical/tailscale-headscale-derper-test/.github/workflows/e2e.yaml@<commit sha> # v1.0.0
 ```
 
 - Keep the version comment. Renovate does not update a commit SHA without one.
